@@ -101,3 +101,20 @@ def pointer_escape(text: str) -> str:
 
 def combine_surrogate_pair(high: int, low: int) -> str:
     return chr(0x10000 + ((high - 0xD800) << 10) + (low - 0xDC00))
+
+
+def normalize_surrogate_pairs(text: str) -> str:
+    """Return text with every valid UTF-16 surrogate pair combined."""
+
+    output = []
+    index = 0
+    length = len(text)
+    while index < length:
+        unit = ord(text[index])
+        if is_high_surrogate(unit) and index + 1 < length and is_low_surrogate(ord(text[index + 1])):
+            output.append(combine_surrogate_pair(unit, ord(text[index + 1])))
+            index += 2
+            continue
+        output.append(text[index])
+        index += 1
+    return "".join(output)

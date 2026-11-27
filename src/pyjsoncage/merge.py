@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from ._data import (
     clone_json_value,
     create_resource_context,
     is_json_container,
     validate_container_type,
-    validate_json_key,
+    validate_json_key_entries,
     validate_json_primitive,
 )
 from ._unicode import pointer_escape
@@ -29,6 +29,7 @@ def validate_json_input_graph(value: Any, options: Dict[str, Any]) -> None:
     """
 
     if not is_json_container(value):
+        validate_json_primitive(value, options, "")
         return
     context = create_resource_context(options)
     visiting = set()  # type: Set[int]
@@ -67,9 +68,8 @@ def validate_json_input_graph(value: Any, options: Dict[str, Any]) -> None:
                     "actual": len(keys),
                     "path": path,
                 })
-            for key in keys:
-                validate_json_key(key, options, path)
-                children.append((node[key], path + "/" + pointer_escape(key)))
+            for key, normalized_key, _keep in validate_json_key_entries(keys, options, path):
+                children.append((node[key], path + "/" + pointer_escape(normalized_key)))
         for child, child_path in children:
             if is_json_container(child):
                 stack.append((child, False, depth + 1, child_path))
@@ -108,7 +108,7 @@ def assert_acyclic_json_graph(value: Any) -> None:
                 stack.append((child, False))
 
 
-def _object_keys(value: Dict[str, Any], options: Dict[str, Any], path: str) -> List[Any]:
+def _object_key_entries(value: Dict[str, Any], options: Dict[str, Any], path: str) -> List[Tuple[str, str]]:
     keys = list(value.keys())
     if len(keys) > options["max_keys"]:
         raise JsonCageError(_ERROR["MAX_KEYS"], "maximum object key count exceeded", {
@@ -116,7 +116,11 @@ def _object_keys(value: Dict[str, Any], options: Dict[str, Any], path: str) -> L
             "actual": len(keys),
             "path": path,
         })
-    return keys
+    return [
+        (source_key, normalized_key)
+        for source_key, normalized_key, keep in validate_json_key_entries(keys, options, path)
+        if keep
+    ]
 
 
 def _make_merge_frame(
@@ -139,13 +143,10 @@ def _make_merge_frame(
     if target_object is not None:
         active_targets.add(id(target_object))
 
-    patch_keys = _object_keys(patch_object, options, path)
-    target_keys = _object_keys(target_object, options, path) if target_object is not None else []
-    for key in patch_keys + target_keys:
-        if type(key) is not str:
-            validate_json_key(key, options, path)
-    union = set(patch_keys)
-    union.update(target_keys)
+    patch_entries = _object_key_entries(patch_object, options, path)
+    target_entries = _object_key_entries(target_object, options, path) if target_object is not None else []
+    union = set(normalized_key for _source_key, normalized_key in patch_entries)
+    union.update(normalized_key for _source_key, normalized_key in target_entries)
     if len(union) > options["max_keys"]:
         raise JsonCageError(_ERROR["MAX_KEYS"], "maximum merged object key count exceeded", {
             "limit": options["max_keys"],
@@ -153,24 +154,24 @@ def _make_merge_frame(
             "path": path,
         })
 
-    patch_key_set = set(patch_keys)
-    for key in target_keys:
-        keep_target_key = validate_json_key(key, options, path)
-        if key in patch_key_set:
+    patch_key_set = set(normalized_key for _source_key, normalized_key in patch_entries)
+    target_key_map = {}
+    for target_source_key, target_normalized_key in target_entries:
+        target_key_map[target_normalized_key] = target_source_key
+        if target_normalized_key in patch_key_set:
             continue
-        if not keep_target_key:
-            continue
-        child_path = path + "/" + pointer_escape(key)
-        cloned = clone_json_value(target_object[key], options, context, depth, child_path, set())
-        output[key] = cloned
+        child_path = path + "/" + pointer_escape(target_normalized_key)
+        cloned = clone_json_value(target_object[target_source_key], options, context, depth, child_path, set())
+        output[target_normalized_key] = cloned
 
     return {
         "target_object": target_object,
+        "target_key_map": target_key_map,
         "patch_object": patch_object,
         "output": output,
         "depth": depth,
         "path": path,
-        "patch_keys": patch_keys,
+        "patch_keys": patch_entries,
         "index": 0,
     }
 
@@ -219,12 +220,10 @@ def apply_safe_merge_patch(target: Any, patch: Any, options: Optional[Dict[str, 
             stack.pop()
             continue
 
-        key = frame["patch_keys"][frame["index"]]
+        patch_source_key, output_key = frame["patch_keys"][frame["index"]]
         frame["index"] += 1
-        if not validate_json_key(key, normalized, frame["path"]):
-            continue
-        child_path = frame["path"] + "/" + pointer_escape(key)
-        patch_value = frame["patch_object"][key]
+        child_path = frame["path"] + "/" + pointer_escape(output_key)
+        patch_value = frame["patch_object"][patch_source_key]
 
         if patch_value is None:
             continue
@@ -232,10 +231,11 @@ def apply_safe_merge_patch(target: Any, patch: Any, options: Optional[Dict[str, 
         if type(patch_value) is dict:
             child_output = {}
             context.count_node(frame["depth"] + 1, child_path, True)
-            frame["output"][key] = child_output
+            frame["output"][output_key] = child_output
             child_target = None
-            if frame["target_object"] is not None and key in frame["target_object"]:
-                possible_target = frame["target_object"][key]
+            target_source_key = frame["target_key_map"].get(output_key)
+            if frame["target_object"] is not None and target_source_key is not None:
+                possible_target = frame["target_object"][target_source_key]
                 if type(possible_target) is dict:
                     child_target = possible_target
             stack.append(_make_merge_frame(
@@ -251,6 +251,6 @@ def apply_safe_merge_patch(target: Any, patch: Any, options: Optional[Dict[str, 
             ))
         else:
             cloned = clone_json_value(patch_value, normalized, context, frame["depth"], child_path, set())
-            frame["output"][key] = cloned
+            frame["output"][output_key] = cloned
 
     return root_output

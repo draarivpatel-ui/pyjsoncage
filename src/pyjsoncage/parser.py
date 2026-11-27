@@ -424,7 +424,14 @@ class _StrictParser:
 
         is_integer_literal = "." not in raw and "e" not in raw and "E" not in raw
         if is_integer_literal:
-            value = int(raw)
+            try:
+                value = int(raw)
+            except ValueError:
+                self.raise_error(_ERROR["MAX_NUMBER_DIGITS"], "maximum number digit count exceeded", {
+                    "position": start,
+                    "limit": self.options["max_number_digits"],
+                    "actual": _number_digit_count(raw),
+                })
             if abs(value) > MAX_SAFE_INTEGER:
                 self.stats["unsafe_integers_found"] += 1
                 if self.options["reject_unsafe_integers"]:
@@ -592,18 +599,33 @@ def _decode_utf8_bytes(data: Any, options: Dict[str, Any]) -> str:
     if type(data) is str:
         raise JsonCageError(_ERROR["INVALID_INPUT"], "parse_safe_json_bytes expects bytes, not a string")
     if type(data) is bytes:
-        raw = data
+        input_length = len(data)
     elif type(data) is bytearray:
-        raw = bytes(data)
+        input_length = len(data)
     elif type(data) is memoryview:
         if not data.c_contiguous:
             raise JsonCageError(_ERROR["INVALID_INPUT"], "memoryview input must be contiguous bytes")
+        input_length = data.nbytes
+    else:
+        raise JsonCageError(_ERROR["INVALID_INPUT"], "expected bytes, bytearray, or memoryview input")
+
+    if input_length > options["max_bytes"]:
+        error = JsonCageError(_ERROR["MAX_BYTES"], "maximum UTF-8 byte length exceeded", {
+            "limit": options["max_bytes"],
+            "actual": input_length,
+        })
+        error.stats = JsonStats(bytes=input_length)
+        raise error
+
+    if type(data) is bytes:
+        raw = data
+    elif type(data) is bytearray:
+        raw = bytes(data)
+    else:
         try:
             raw = data.tobytes()
         except (TypeError, ValueError):
             raise JsonCageError(_ERROR["INVALID_INPUT"], "memoryview input must be contiguous bytes")
-    else:
-        raise JsonCageError(_ERROR["INVALID_INPUT"], "expected bytes, bytearray, or memoryview input")
 
     if len(raw) > options["max_bytes"]:
         error = JsonCageError(_ERROR["MAX_BYTES"], "maximum UTF-8 byte length exceeded", {

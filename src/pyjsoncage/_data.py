@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import math
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Set, Tuple
 
-from ._unicode import has_lone_surrogate, pointer_escape, utf16_length
+from ._unicode import has_lone_surrogate, normalize_surrogate_pairs, pointer_escape, utf16_length
 from .errors import JsonCageError, JSONCAGE_ERROR_CODES
 from .parser import DANGEROUS_KEYS, MAX_SAFE_INTEGER
 
@@ -92,12 +92,33 @@ def validate_json_key(key: Any, options: Dict[str, Any], path: str) -> bool:
     return True
 
 
+def validate_json_key_entries(keys: List[Any], options: Dict[str, Any], path: str) -> List[Tuple[str, str, bool]]:
+    """Validate keys and detect duplicates after UTF-16 pair normalization."""
+
+    entries = []
+    seen_normalized = set()
+    for key in keys:
+        keep = validate_json_key(key, options, path)
+        normalized_key = normalize_surrogate_pairs(key)
+        if normalized_key in seen_normalized:
+            raise JsonCageError(_ERROR["DUPLICATE_KEY"], "duplicate object key after UTF-16 pair normalization", {
+                "key": normalized_key,
+                "path": path,
+            })
+        seen_normalized.add(normalized_key)
+        entries.append((key, normalized_key, keep))
+    return entries
+
+
 def _integer_digit_count(value: int, maximum: int) -> int:
     magnitude = abs(value)
     bit_length = magnitude.bit_length()
     if bit_length > maximum * 4 + 64:
         return maximum + 1
-    return len(str(magnitude))
+    try:
+        return len(str(magnitude))
+    except ValueError:
+        return maximum + 1
 
 
 def validate_json_primitive(value: Any, options: Dict[str, Any], path: str) -> None:
@@ -140,7 +161,7 @@ def validate_json_primitive(value: Any, options: Dict[str, Any], path: str) -> N
     unsupported_value("value is not representable as strict JSON", path)
 
 
-def _frame_keys(source: Dict[str, Any], options: Dict[str, Any], path: str) -> List[str]:
+def _frame_key_entries(source: Dict[str, Any], options: Dict[str, Any], path: str) -> List[Tuple[str, str, bool]]:
     keys = list(source.keys())
     if len(keys) > options["max_keys"]:
         raise JsonCageError(_ERROR["MAX_KEYS"], "maximum object key count exceeded", {
@@ -148,7 +169,7 @@ def _frame_keys(source: Dict[str, Any], options: Dict[str, Any], path: str) -> L
             "actual": len(keys),
             "path": path,
         })
-    return keys
+    return validate_json_key_entries(keys, options, path)
 
 
 def clone_json_value(
@@ -201,9 +222,9 @@ def clone_json_value(
                 frame["count"] = len(source)
                 frame["keys"] = None
             else:
-                keys = _frame_keys(source, options, frame["path"])
-                frame["count"] = len(keys)
-                frame["keys"] = keys
+                key_entries = _frame_key_entries(source, options, frame["path"])
+                frame["count"] = len(key_entries)
+                frame["keys"] = key_entries
 
         if frame["index"] >= frame["count"]:
             active.discard(id(source))
@@ -217,10 +238,9 @@ def clone_json_value(
             frame["index"] += 1
             keep = True
         else:
-            key = frame["keys"][frame["index"]]
-            child_path = frame["path"] + "/" + pointer_escape(key)
+            key, output_key, keep = frame["keys"][frame["index"]]
+            child_path = frame["path"] + "/" + pointer_escape(output_key)
             frame["index"] += 1
-            keep = validate_json_key(key, options, frame["path"])
             if not keep:
                 continue
             child = source[key]
@@ -235,7 +255,7 @@ def clone_json_value(
             if type(frame["target"]) is list:
                 frame["target"].append(child_clone)
             else:
-                frame["target"][key] = child_clone
+                frame["target"][output_key] = child_clone
             active.add(child_id)
             stack.append({
                 "source": child,
@@ -251,6 +271,6 @@ def clone_json_value(
             if type(frame["target"]) is list:
                 frame["target"].append(child)
             else:
-                frame["target"][key] = child
+                frame["target"][output_key] = child
 
     return root_clone

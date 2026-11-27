@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, Optional
 
-from ._unicode import has_lone_surrogate, utf16_length, utf8_byte_length
+from ._unicode import has_lone_surrogate, normalize_surrogate_pairs, utf16_length, utf8_byte_length
 from .errors import JsonCageError, JSONCAGE_ERROR_CODES
 from .options import options_from_arguments
 from .parser import DANGEROUS_KEYS
@@ -111,12 +111,24 @@ def resolve_json_pointer(document: Any, pointer: str, options: Optional[Dict[str
                 })
             current = current[array_index]
         elif type(current) is dict:
-            if segment not in current:
+            normalized_segment = normalize_surrogate_pairs(segment)
+            matched_key = None
+            match_count = 0
+            for candidate_key in current.keys():
+                if type(candidate_key) is str and normalize_surrogate_pairs(candidate_key) == normalized_segment:
+                    matched_key = candidate_key
+                    match_count += 1
+            if match_count > 1:
+                raise JsonCageError(_ERROR["DUPLICATE_KEY"], "duplicate object key after UTF-16 pair normalization", {
+                    "key": normalized_segment,
+                    "path": joined_path,
+                })
+            if match_count == 0:
                 raise JsonCageError(_ERROR["POINTER_NOT_FOUND"], "object key does not exist as an own property", {
                     "key": segment,
                     "path": joined_path,
                 })
-            current = current[segment]
+            current = current[matched_key]
         else:
             raise JsonCageError(_ERROR["POINTER_NOT_FOUND"], "cannot resolve through a primitive JSON value", {
                 "key": segment,

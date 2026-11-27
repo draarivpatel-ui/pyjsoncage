@@ -8,7 +8,7 @@ from ._data import (
     create_resource_context,
     is_json_container,
     validate_container_type,
-    validate_json_key,
+    validate_json_key_entries,
     validate_json_primitive,
 )
 from ._unicode import (
@@ -185,21 +185,22 @@ def serialize_json(value: Any, options: Dict[str, Any], canonical: bool) -> str:
                 "actual": len(all_keys),
                 "path": path,
             })
-        keys = []
-        for key in all_keys:
-            if validate_json_key(key, options, path):
-                keys.append(key)
+        key_entries = [
+            (source_key, output_key)
+            for source_key, output_key, keep in validate_json_key_entries(all_keys, options, path)
+            if keep
+        ]
         if canonical:
-            keys.sort(key=utf16_sort_key)
+            key_entries.sort(key=lambda entry: utf16_sort_key(entry[1]))
         append("{")
         return {
             "type": "object",
             "value": container,
-            "count": len(keys),
+            "count": len(key_entries),
             "index": 0,
             "depth": depth,
             "path": path,
-            "keys": keys,
+            "keys": key_entries,
         }
 
     if not is_json_container(value):
@@ -224,9 +225,9 @@ def serialize_json(value: Any, options: Dict[str, Any], canonical: bool) -> str:
             child_path = frame["path"] + "/" + str(frame["index"])
             child = frame["value"][frame["index"]]
         else:
-            key = frame["keys"][frame["index"]]
-            child_path = frame["path"] + "/" + pointer_escape(key)
-            append(escape_json_string(key, child_path) + ":")
+            key, output_key = frame["keys"][frame["index"]]
+            child_path = frame["path"] + "/" + pointer_escape(output_key)
+            append(escape_json_string(output_key, child_path) + ":")
             child = frame["value"][key]
         frame["index"] += 1
 

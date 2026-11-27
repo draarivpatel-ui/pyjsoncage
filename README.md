@@ -24,7 +24,7 @@ Escape-equivalent keys are worse. These two spellings decode to the same key:
 {"role":"user","ro\u006ce":"admin"}
 ```
 
-Different proxies, validators, application servers, and databases can choose different duplicate-key behavior. An attacker can use that differential to make one layer validate `user` while another layer executes or stores `admin`. `pyjsoncage` decodes keys before comparison and rejects duplicates at every nesting level by default.
+Different proxies, validators, application servers, and databases can choose different duplicate-key behavior. An attacker can use that differential to make one layer validate `user` while another layer executes or stores `admin`. `pyjsoncage` decodes keys before comparison and rejects duplicates at every nesting level by default. Object keys supplied as Python data are also compared after valid UTF-16 surrogate pairs are combined, so a split pair spelling and the equivalent astral character cannot smuggle two different values for one semantic key.
 
 ### Non-standard numbers accepted by Python
 
@@ -163,7 +163,8 @@ Security behavior:
 - `~0` and `~1` are the only accepted tilde escapes.
 - Decoding is single-pass, so `~01` correctly means `~1`.
 - `__proto__`, `constructor`, and `prototype` segments are rejected.
-- Only exact `dict` keys and exact `list` indexes are traversed. Attribute access is never used.
+- Only exact `dict` and `list` container types are traversed. Attribute access is never used.
+- Object key lookup treats a valid UTF-16 surrogate pair and its equivalent astral character as the same semantic key, and rejects ambiguous objects containing both spellings.
 - Array indexes must be canonical non-negative decimal integers.
 - Leading zeros, negative indexes, the JSON Patch append token `-`, and out-of-range indexes are rejected.
 - Lone UTF-16 surrogates in pointer segments are rejected.
@@ -190,6 +191,7 @@ Security behavior:
 - Arrays are replacement values, as required by RFC 7396.
 - Depth, key-count, array-length, string-length, numeric-digit, and total-node limits are enforced on attacker-controlled input before merging and again on generated output.
 - Cyclic object graphs, unsupported values, non-string object keys, non-finite numbers, and lone surrogates fail closed, including in branches that the patch would later remove or replace.
+- Target and patch keys are matched after valid UTF-16 surrogate pairs are combined, and collisions between equivalent spellings are rejected as duplicates.
 - The algorithm uses explicit work stacks rather than recursive Python calls.
 
 ### `canonicalize_json(value, options=None, **overrides)`
@@ -200,7 +202,7 @@ This is inspired by RFC 8785 and matches the `jsoncage` key-ordering model, but 
 
 ### `stringify_safe_json(value, options=None, **overrides)`
 
-Serializes strict JSON while preserving object insertion order. Both serializers reject unsupported values instead of silently dropping object properties or converting arbitrary Python objects to JSON values. Cycles, lone surrogates, non-string keys, unsupported types, excess depth, excess node count, excess string length, excess output bytes, and non-finite numbers fail closed.
+Serializes strict JSON while preserving object insertion order. Both serializers reject unsupported values instead of silently dropping object properties or converting arbitrary Python objects to JSON values. Cycles, lone surrogates, non-string keys, unsupported types, excess depth, excess node count, excess string length, excess output bytes, non-finite numbers, and collisions between UTF-16 surrogate-pair key spellings fail closed.
 
 ## Options
 
