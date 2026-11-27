@@ -1,5 +1,7 @@
 # pyjsoncage
 
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/draarivpatel-ui/pyjsoncage/badge)](https://scorecard.dev/viewer/?uri=github.com/draarivpatel-ui/pyjsoncage)
+
 `pyjsoncage` is a zero-dependency Python security library for strict JSON parsing, inspection, canonicalization, JSON Pointer resolution, and JSON Merge Patch. It implements RFC 8259 syntax with I-JSON oriented interoperability checks and fail-closed resource limits.
 
 The package is prepared for PyPI publication, but this repository does not claim that a release has already been published on PyPI. Until publication is complete, install from a local checkout or another explicitly trusted source.
